@@ -3,19 +3,19 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #f8faf8;
-  --foreground: #141c17;
+  --background: #f8fafc;
+  --foreground: #0f172a;
   --card: #ffffff;
-  --card-foreground: #141c17;
-  --surface-subtle: #f1f5f2;
-  --muted: #5c6b61;
-  --border: #e2e8e4;
-  --border-strong: #cbd5ce;
-  --accent: #16804d;
-  --accent-hover: #126b40;
+  --card-foreground: #0f172a;
+  --surface-subtle: #f1f5f9;
+  --muted: #64748b;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --accent: #059669;
+  --accent-hover: #047857;
   --accent-foreground: #ffffff;
-  --accent-soft: #e6f4ec;
-  --warning: #b45309;
+  --accent-soft: #ecfdf5;
+  --warning: #d97706;
   --warning-soft: #fef3c7;
   --danger: #dc2626;
   --danger-soft: #fee2e2;
@@ -42,56 +42,52 @@
   --font-mono: var(--font-geist-mono);
 }
 
+/* Soothing, calm midnight slate dark theme (Linear/Raycast inspired, zero eye-strain) */
 @media (prefers-color-scheme: dark) {
   :root:not(.light) {
-    --background: #0d120f;
-    --foreground: #edf2ee;
-    --card: #151c18;
-    --card-foreground: #edf2ee;
-    --surface-subtle: #1c2620;
-    --muted: #96a89c;
-    --border: #25312a;
-    --border-strong: #34443b;
-    --accent: #34d382;
-    --accent-hover: #4ae093;
-    --accent-foreground: #062013;
-    --accent-soft: #152e21;
-    --warning: #fbbf24;
-    --warning-soft: #3b2a0f;
+    --background: #0d1117;
+    --foreground: #e6edf3;
+    --card: #161b22;
+    --card-foreground: #e6edf3;
+    --surface-subtle: #1f242c;
+    --muted: #8b949e;
+    --border: #272f3a;
+    --border-strong: #384252;
+    --accent: #10b981;
+    --accent-hover: #059669;
+    --accent-foreground: #ffffff;
+    --accent-soft: rgba(16, 185, 129, 0.12);
+    --warning: #f59e0b;
+    --warning-soft: rgba(245, 158, 11, 0.14);
     --danger: #f87171;
-    --danger-soft: #3b1518;
+    --danger-soft: rgba(248, 113, 113, 0.14);
   }
 }
 
 :root.dark {
-  --background: #0d120f;
-  --foreground: #edf2ee;
-  --card: #151c18;
-  --card-foreground: #edf2ee;
-  --surface-subtle: #1c2620;
-  --muted: #96a89c;
-  --border: #25312a;
-  --border-strong: #34443b;
-  --accent: #34d382;
-  --accent-hover: #4ae093;
-  --accent-foreground: #062013;
-  --accent-soft: #152e21;
-  --warning: #fbbf24;
-  --warning-soft: #3b2a0f;
+  --background: #0d1117;
+  --foreground: #e6edf3;
+  --card: #161b22;
+  --card-foreground: #e6edf3;
+  --surface-subtle: #1f242c;
+  --muted: #8b949e;
+  --border: #272f3a;
+  --border-strong: #384252;
+  --accent: #10b981;
+  --accent-hover: #059669;
+  --accent-foreground: #ffffff;
+  --accent-soft: rgba(16, 185, 129, 0.12);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.14);
   --danger: #f87171;
-  --danger-soft: #3b1518;
+  --danger-soft: rgba(248, 113, 113, 0.14);
 }
 
 body {
   background-color: var(--background);
-  background-image: radial-gradient(
-    ellipse 90% 45% at 50% -10%,
-    var(--accent-soft),
-    transparent 70%
-  );
-  background-attachment: fixed;
   color: var(--foreground);
   font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
 }
 
 /* Smooth focus and input polish across light and dark modes */
