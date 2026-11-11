@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { findMatchingProduct, moreSpecificName } from "@/lib/inventory/findMatchingProduct";
+import { toTitleCase } from "@/lib/format/titleCase";
 
 // Logging a purchase (PRD section 3C/3F) - adds a new inventory_batches row.
 // This is the only write path into inventory_batches outside of
@@ -9,7 +10,9 @@ import { findMatchingProduct, moreSpecificName } from "@/lib/inventory/findMatch
 // upserted the same way /api/products does).
 export async function POST(request: NextRequest) {
   const body = await request.json();
-  const { productId, name, store, barcode, category, quantity, unit, purchaseDate, expiryDate } =
+  const rawName = typeof body.name === "string" ? body.name.trim() : "";
+  const name = rawName ? toTitleCase(rawName) : undefined;
+  const { productId, store, barcode, category, quantity, unit, purchaseDate, expiryDate } =
     body;
 
   if (!quantity || quantity <= 0 || !unit) {
@@ -35,6 +38,12 @@ export async function POST(request: NextRequest) {
 
   let resolvedProductId = productId;
   if (!resolvedProductId) {
+    if (!name || !store) {
+      return NextResponse.json(
+        { error: "either productId, or name and store, are required" },
+        { status: 400 },
+      );
+    }
     const existing = await findMatchingProduct(supabase, name, store);
 
     // Omit `barcode` entirely unless given - upserting `barcode: null` would

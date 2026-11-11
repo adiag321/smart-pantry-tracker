@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { PRODUCT_CATEGORIES, suggestCategory } from "@/lib/inventory/productCategories";
+import { toTitleCase } from "@/lib/format/titleCase";
 
 type LookupResult = {
   upc: string;
@@ -100,13 +101,15 @@ export default function ProductsPage() {
       setLookup(data);
 
       if (res.ok && data.source === "products") {
-        setName(data.product.name);
+        const formatted = toTitleCase(data.product.name);
+        setName(formatted);
         setStore(data.product.store);
         if (data.product.category) setCategory(data.product.category);
-        else setCategory(suggestCategory(data.product.name));
+        else setCategory(suggestCategory(formatted));
       } else if (res.ok && data.source === "openfoodfacts") {
-        setName(data.name);
-        setCategory(suggestCategory(data.name));
+        const formatted = toTitleCase(data.name);
+        setName(formatted);
+        setCategory(suggestCategory(formatted));
       } else {
         setError("Barcode not found in database — enter the product details manually.");
       }
@@ -123,12 +126,14 @@ export default function ProductsPage() {
     setSaved(false);
     setSaving(true);
 
+    const formattedName = toTitleCase(name);
+
     try {
       const res = await fetch("/api/products/resolve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name,
+          name: formattedName,
           store,
           aisle: aisle || null,
           price: price ? parseFloat(price) : null,

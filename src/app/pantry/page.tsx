@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { PRODUCT_CATEGORIES } from "@/lib/inventory/productCategories";
+import { toTitleCase } from "@/lib/format/titleCase";
 
 const UNCATEGORIZED = "Uncategorized";
 
@@ -27,16 +28,23 @@ type AggregatedItem = {
 function aggregateByProduct(batches: Batch[]): AggregatedItem[] {
   const map = new Map<string, AggregatedItem>();
   for (const b of batches) {
-    const existing = map.get(b.product_id);
+    const rawName = b.products?.name ?? "Unknown product";
+    const formattedName = toTitleCase(rawName);
+    const key = formattedName.toLowerCase();
+
+    const existing = map.get(key);
     if (!existing) {
-      map.set(b.product_id, {
+      map.set(key, {
         product_id: b.product_id,
-        name: b.products?.name ?? "Unknown product",
+        name: formattedName,
         category: b.products?.category ?? null,
         useSoon: b.useSoon,
       });
     } else {
       if (b.useSoon) existing.useSoon = true;
+      if (!existing.category && b.products?.category) {
+        existing.category = b.products.category;
+      }
     }
   }
   return [...map.values()];

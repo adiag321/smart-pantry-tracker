@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { toTitleCase } from "@/lib/format/titleCase";
 
 type MealPlan = { id: string; week_start_date: string };
 
@@ -20,6 +21,38 @@ type ItemAction = "pantry" | "products";
 function formatWeek(dateStr: string): string {
   const date = new Date(`${dateStr}T00:00:00`);
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function normalizeAndDedupeShoppingList(
+  grouped: Record<string, ShoppingItem[]>,
+): Record<string, ShoppingItem[]> {
+  const result: Record<string, ShoppingItem[]> = {};
+
+  for (const [category, items] of Object.entries(grouped)) {
+    const map = new Map<string, ShoppingItem>();
+    for (const item of items) {
+      const formattedName = toTitleCase(item.ingredient);
+      const key = `${formattedName.toLowerCase()}||${item.unit ?? ""}`;
+
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          ...item,
+          ingredient: formattedName,
+        });
+      } else {
+        existing.neededQuantity += item.neededQuantity;
+        if (!existing.store && item.store) existing.store = item.store;
+        if (!existing.aisle && item.aisle) existing.aisle = item.aisle;
+        if (existing.price == null && item.price != null) existing.price = item.price;
+      }
+    }
+    if (map.size > 0) {
+      result[category] = [...map.values()];
+    }
+  }
+
+  return result;
 }
 
 export default function ShoppingTripPage() {
@@ -59,7 +92,7 @@ export default function ShoppingTripPage() {
         if (!active) return;
         setLoadedPlanId(selectedPlanId);
         if (!ok) return;
-        setMissingByCategory(data.groupedByDish ?? {});
+        setMissingByCategory(normalizeAndDedupeShoppingList(data.groupedByDish ?? {}));
         setDone({});
         setErrors({});
       });
@@ -69,62 +102,64 @@ export default function ShoppingTripPage() {
   }, [selectedPlanId]);
 
   async function handleAddToProducts(item: ShoppingItem) {
-    setPending((prev) => ({ ...prev, [item.ingredient]: "products" }));
-    setErrors((prev) => ({ ...prev, [item.ingredient]: "" }));
+    const formattedName = toTitleCase(item.ingredient);
+    setPending((prev) => ({ ...prev, [formattedName]: "products" }));
+    setErrors((prev) => ({ ...prev, [formattedName]: "" }));
 
     const res = await fetch("/api/products/resolve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        name: item.ingredient,
+        name: formattedName,
         store: item.store ?? "Walmart",
         price: item.price,
         aisle: item.aisle,
       }),
     });
 
-    setPending((prev) => ({ ...prev, [item.ingredient]: null }));
+    setPending((prev) => ({ ...prev, [formattedName]: null }));
 
     if (!res.ok) {
       const data = await res.json();
-      setErrors((prev) => ({ ...prev, [item.ingredient]: data.error ?? "Failed to save" }));
+      setErrors((prev) => ({ ...prev, [formattedName]: data.error ?? "Failed to save" }));
       return;
     }
 
     setDone((prev) => {
-      const next = new Set(prev[item.ingredient] ?? []);
+      const next = new Set(prev[formattedName] ?? []);
       next.add("products");
-      return { ...prev, [item.ingredient]: next };
+      return { ...prev, [formattedName]: next };
     });
   }
 
   async function handleAddToPantry(item: ShoppingItem) {
-    setPending((prev) => ({ ...prev, [item.ingredient]: "pantry" }));
-    setErrors((prev) => ({ ...prev, [item.ingredient]: "" }));
+    const formattedName = toTitleCase(item.ingredient);
+    setPending((prev) => ({ ...prev, [formattedName]: "pantry" }));
+    setErrors((prev) => ({ ...prev, [formattedName]: "" }));
 
     const res = await fetch("/api/inventory", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        name: item.ingredient,
+        name: formattedName,
         store: item.store ?? "Walmart",
         quantity: item.neededQuantity,
         unit: item.unit ?? "ea",
       }),
     });
 
-    setPending((prev) => ({ ...prev, [item.ingredient]: null }));
+    setPending((prev) => ({ ...prev, [formattedName]: null }));
 
     if (!res.ok) {
       const data = await res.json();
-      setErrors((prev) => ({ ...prev, [item.ingredient]: data.error ?? "Failed to save" }));
+      setErrors((prev) => ({ ...prev, [formattedName]: data.error ?? "Failed to save" }));
       return;
     }
 
     setDone((prev) => {
-      const next = new Set(prev[item.ingredient] ?? []);
+      const next = new Set(prev[formattedName] ?? []);
       next.add("pantry");
-      return { ...prev, [item.ingredient]: next };
+      return { ...prev, [formattedName]: next };
     });
   }
 
@@ -240,7 +275,7 @@ export default function ShoppingTripPage() {
 
                   return (
                     <li
-                      key={item.ingredient}
+                      key={`${category}||${item.ingredient}`}
                       className={`px-4 py-3.5 transition-colors ${
                         stocked ? "bg-accent-soft/25" : "hover:bg-surface-subtle/40"
                       }`}

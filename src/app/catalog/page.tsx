@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { PRODUCT_CATEGORIES } from "@/lib/inventory/productCategories";
+import { toTitleCase } from "@/lib/format/titleCase";
 
 const UNCATEGORIZED = "Uncategorized";
 
@@ -17,8 +18,23 @@ type Product = {
 };
 
 function groupByCategory(products: Product[]): [string, Product[]][] {
-  const groups = new Map<string, Product[]>();
+  // Deduplicate products with the same name and store
+  const dedupedMap = new Map<string, Product>();
   for (const p of products) {
+    const formattedName = toTitleCase(p.name);
+    const key = `${p.store}||${formattedName.toLowerCase()}`;
+    const existing = dedupedMap.get(key);
+    if (!existing) {
+      dedupedMap.set(key, { ...p, name: formattedName });
+    } else {
+      if ((!existing.price && p.price != null) || (!existing.aisle && p.aisle)) {
+        dedupedMap.set(key, { ...p, name: formattedName });
+      }
+    }
+  }
+
+  const groups = new Map<string, Product[]>();
+  for (const p of dedupedMap.values()) {
     const key = p.category ?? UNCATEGORIZED;
     const group = groups.get(key);
     if (group) group.push(p);

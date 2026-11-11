@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { matchProducts, type Product } from "@/lib/inventory/matchProducts";
 import { getAvailableQuantity } from "@/lib/inventory/availability";
 import { canonicalIngredientName } from "@/lib/inventory/ingredientAliases";
+import { toTitleCase } from "@/lib/format/titleCase";
 
 const COMMON_CATEGORY = "Common to multiple dishes";
 
@@ -84,19 +85,20 @@ export async function GET(
     { name: string; unit: string; quantity: number; recipeTitles: Set<string> }
   >();
   for (const ingredient of ingredients) {
-    const canonical = canonicalIngredientName(ingredient.standardized_name);
+    const formattedName = toTitleCase(ingredient.standardized_name);
+    const canonical = canonicalIngredientName(formattedName);
     const key = `${canonical}||${ingredient.unit}`;
     const title = recipeTitles.get(ingredient.recipe_id) ?? "Untitled recipe";
     const existing = aggregated.get(key);
     if (existing) {
       existing.quantity += ingredient.required_quantity;
       existing.recipeTitles.add(title);
-      if (ingredient.standardized_name.length > existing.name.length) {
-        existing.name = ingredient.standardized_name;
+      if (formattedName.length > existing.name.length) {
+        existing.name = formattedName;
       }
     } else {
       aggregated.set(key, {
-        name: ingredient.standardized_name,
+        name: formattedName,
         unit: ingredient.unit,
         quantity: ingredient.required_quantity,
         recipeTitles: new Set([title]),
@@ -107,7 +109,8 @@ export async function GET(
   const items: ShoppingListItem[] = [];
 
   for (const { name, unit, quantity, recipeTitles: titles } of aggregated.values()) {
-    const products = await matchProducts(supabase, name);
+    const formattedIngredient = toTitleCase(name);
+    const products = await matchProducts(supabase, formattedIngredient);
     const available = await getAvailableQuantity(supabase, products.map((p) => p.id), unit);
 
     const shortfall = quantity - available;
@@ -115,7 +118,7 @@ export async function GET(
 
     const chosen = pickCheapest(products);
     items.push({
-      ingredient: name,
+      ingredient: formattedIngredient,
       neededQuantity: shortfall,
       unit: unit || null,
       store: chosen?.store ?? null,

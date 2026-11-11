@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { findMatchingProduct, moreSpecificName } from "@/lib/inventory/findMatchingProduct";
+import { toTitleCase } from "@/lib/format/titleCase";
 
 // Combined product save (PRD section 3A/3F/3L): upserts `products` (same
 // upsert-by-(name,store) + price_history append as the old /api/products
@@ -13,7 +14,9 @@ import { findMatchingProduct, moreSpecificName } from "@/lib/inventory/findMatch
 // form and the Shopping Trip resolve flow.
 export async function POST(request: NextRequest) {
   const body = await request.json();
-  const { name, store, aisle, price, barcode, category, quantity, unit, purchaseDate, expiryDate } =
+  const rawName = typeof body.name === "string" ? body.name.trim() : "";
+  const name = toTitleCase(rawName);
+  const { store, aisle, price, barcode, category, quantity, unit, purchaseDate, expiryDate } =
     body;
 
   if (!name || !store) {
