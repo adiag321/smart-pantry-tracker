@@ -1,4 +1,6 @@
-import type { ParsedIngredient, ParsedRecipe } from "./types";
+import type { LLMProvider, ParsedIngredient, ParsedRecipe } from "./types";
+
+export type LLMExtractionResult = { recipe: ParsedRecipe; provider: LLMProvider };
 
 const SYSTEM_PROMPT =
   "Extract the recipe title, instructions, and ingredients. Return ONLY a " +
@@ -131,18 +133,25 @@ async function tryNvidia(pageText: string): Promise<ParsedRecipe | null> {
 }
 
 // Tries every LLM provider that has an API key configured, in order, and
-// returns the first successful parse. None configured (or all fail/rate
-// limited) returns null so the caller falls through to the Readability
-// extractor - this is the fallback step, not the primary extraction path.
-export async function extractLLM(pageText: string): Promise<ParsedRecipe | null> {
-  const providers = [tryGroq, tryGemini, tryOpenRouter, tryNvidia];
+// returns the first successful parse (plus which provider produced it, so
+// the UI can show that instead of a generic "llm" label). None configured
+// (or all fail/rate limited) returns null so the caller falls through to
+// the Readability extractor - this is the fallback step, not the primary
+// extraction path.
+export async function extractLLM(pageText: string): Promise<LLMExtractionResult | null> {
+  const providers: [LLMProvider, (pageText: string) => Promise<ParsedRecipe | null>][] = [
+    ["groq", tryGroq],
+    ["gemini", tryGemini],
+    ["openrouter", tryOpenRouter],
+    ["nvidia", tryNvidia],
+  ];
 
-  for (const provider of providers) {
+  for (const [provider, tryProvider] of providers) {
     try {
-      const result = await provider(pageText);
-      if (result) return result;
+      const recipe = await tryProvider(pageText);
+      if (recipe) return { recipe, provider };
     } catch (err) {
-      console.error(`LLM provider ${provider.name} failed:`, err);
+      console.error(`LLM provider ${provider} failed:`, err);
     }
   }
 

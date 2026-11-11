@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("inventory_batches")
-    .select("*, products(name, store)")
+    .select("*, products(name, store, category)")
     .gt("quantity_remaining", 0)
     .order("expiry_date", { ascending: true, nullsFirst: false });
 

@@ -107,6 +107,29 @@ Since the app is explicitly multi-device:
 - A `manifest.json` and service worker are added so the app is installable to a phone home screen.
 - Core read views (pantry list, shopping list) are cached for basic offline viewing; write actions (logging a purchase, cooking a recipe) require connectivity and queue/fail gracefully offline rather than silently losing data.
 
+### K. Weekly Meal Planning
+
+A persistent, dated "what am I cooking this week" plan that sits above individual recipes, so the shopping-list shortfall (section I) can be computed once across everything you're making that week instead of recipe-by-recipe.
+
+1. **Plan creation:** a new `meal_plans` row is created with a `week_start_date`. Past plans are kept (not overwritten), so you can look back at what you cooked in previous weeks.
+2. **Adding recipes to a plan:** two input paths, both landing in the existing `recipes`/`recipe_ingredients` tables (so everything downstream — cooking, FIFO deduction, ready-to-cook — works unmodified):
+   - **Pick an existing saved recipe** (from `GET /api/recipes`) and attach it to the plan — no re-extraction, no duplicate row.
+   - **Free text:** type a dish name (e.g. "chicken stir fry") or paste raw recipe text with no URL. A new extraction path (`extractFromText()`, `src/lib/recipes/extractFromText.ts`) sends it through the same multi-provider LLM chain as section 3B's `extractLLM()` (same providers/skip-if-unconfigured behavior), but with a prompt that doesn't assume a scraped page: given only a dish name, the model is asked to produce a *typical* ingredient list and instructions from its own knowledge rather than parsing supplied text. There's no structured-data or Readability fallback for this path (there's no page to parse) — if every configured provider fails or none are configured, the add fails with a clear error asking you to paste a URL instead via the existing `/recipes` flow.
+   - Either way, a `meal_plan_recipes` join row links the `recipe_id` to the `meal_plan_id`.
+3. **Aggregated shortfall:** `GET /api/meal-plans/[id]/shopping-list` sums `required_quantity` for ingredients with the same `standardized_name` across every recipe attached to the plan (converting to a common unit first via the existing Unit Conversion Engine, same as section 3C) before subtracting pantry availability — so two recipes each needing onions compare one combined onion total against stock, not two separate (and double-counted) lines. Everything past that point (matching, availability summing, cheapest-store pick, store/aisle grouping) reuses sections 3D/3I's existing logic unmodified, just fed a pre-summed ingredient list instead of one recipe's raw ingredients.
+
+### L. Shopping Trip (In-Store Price/Aisle/Barcode Capture)
+
+A dedicated page (`/shopping-trip`), separate from `/products` (generic manual entry) and `/pantry/scan` (purchase-logging barcode scan), purpose-built for walking through the current week's missing-items list (section 3K) while physically in the store and resolving each line's price, aisle, and barcode on the spot.
+
+1. **Missing-items list:** the page loads the active meal plan's aggregated shortfall (section 3K) and shows it as a checklist, one row per ingredient still needed.
+2. **Resolving an item:** tapping a row opens a capture flow with two steps, reusing the existing camera/`BarcodeDetector`-or-`@zxing/browser` component from `/pantry/scan` (section 3F) rather than duplicating it:
+   - **Scan the product barcode** → resolved via the existing `GET /api/barcode/[upc]` (own `products.barcode` first, then Open Food Facts) to confirm product identity and UPC.
+   - **Photograph the shelf price tag** (or, if shopping from the website instead of in-store, a screenshot/photo of the product's website listing) → the image is sent to a new vision-OCR extraction function (`src/lib/vision/extractPriceAisle.ts`) using Gemini's multimodal input (`GEMINI_API_KEY`, already configured per section 3B — `gemini-flash-lite-latest` accepts inline image data directly, no new provider or key needed) with a prompt asking it to read the price and aisle/location text visible in the image. OpenRouter's free-tier vision-capable models are a documented fallback if Gemini's free quota is ever exhausted, but are not wired up initially — single-provider keeps this simple, and Gemini is already the established fallback-chain default.
+   - The extracted price/aisle (and scanned UPC) prefill a confirmation form; nothing saves until you confirm, since OCR on a phone-camera photo of a small price tag is expected to need occasional correction.
+3. **Save (combined, per the decision to merge capture with purchase logging):** confirming calls `POST /api/shopping-trip/resolve`, which — in one request — (a) upserts the item into `products` (price/aisle/barcode, same `(name, store)` conflict target and `price_history` append as the existing `/api/products` upsert in section 3A) and (b) creates an `inventory_batches` row via the same write path `/api/inventory` already uses (section 3F), since scanning an item mid-trip means you're buying it right then. The resolved item is checked off the trip's missing-items list client-side.
+4. **Degraded path:** if the barcode isn't found and/or the photo OCR comes back empty/unparseable, the form simply opens blank for manual entry (same degrade-gracefully behavior as section 3F's barcode flow) rather than blocking the trip.
+
 ## 4. Database Schema (Supabase PostgreSQL)
 
 ### Table: `products` (updated via manual entry, section 3A)
@@ -146,6 +169,18 @@ Since the app is explicitly multi-device:
 - `required_quantity` (Decimal)
 - `unit` (String)
 
+### Table: `meal_plans` (new — supports section 3K)
+- `id` (UUID, PK)
+- `week_start_date` (Date) — kept persistently, not overwritten, so past plans remain browsable
+- `created_at` (Timestamp)
+
+### Table: `meal_plan_recipes` (new — supports section 3K)
+- `id` (UUID, PK)
+- `meal_plan_id` (UUID, FK to `meal_plans`)
+- `recipe_id` (UUID, FK to `recipes`) — every plan entry is a real `recipes` row, whether picked from existing saved recipes or newly created via `extractFromText()`, so cooking/FIFO/ready-to-cook logic needs no changes
+
+No new table is needed for the shopping-trip capture flow (section 3L) — it reads/writes the existing `products`, `price_history`, and `inventory_batches` tables via the existing upsert/insert paths from sections 3A and 3F.
+
 ## 5. Known Risks & Gotchas (summary)
 
 - **Supabase free-tier pause:** auto-pauses after ~7 days idle. Mitigated by the daily Vercel Cron keep-alive ping (section 3A).
@@ -153,6 +188,8 @@ Since the app is explicitly multi-device:
 - **No free public API alternative exists either.** Walmart's real pricing/catalog API requires Seller/Solution-Provider partner approval with a reviewed business plan — not obtainable as an individual. H-E-B has no public API. Third-party "Walmart API" services (SerpApi, Zinc, etc.) are paid wrappers around the same scraping, which both costs money and doesn't avoid the underlying access-control question.
 - **LLM model churn is real and fast-moving, confirmed firsthand.** While wiring up the recipe-extraction fallback (section 3B), the first model names tried for both Groq (`llama-3.3-70b-versatile`) and NVIDIA NIM (`meta/llama-3.3-70b-instruct`, `meta/llama-3.1-70b-instruct`, `meta/llama-3.1-8b-instruct`) had already been deprecated/retired. Don't trust a model name from memory or documentation — query the provider's live `/models` endpoint (all three OpenAI-compatible providers here expose one) before hardcoding a default.
 - **Store/location specificity:** prices and aisle numbers are per-store, not national — manual entries should reflect your actual local store, not a brand-level average.
+- **Free-text recipe extraction (section 3K) is knowledge-recall, not parsing.** Given only a dish name, the LLM is generating a *plausible* ingredient list from training data rather than reading an actual source, so accuracy depends entirely on how well-known the dish is and which provider answers — unlike the URL-based path (section 3B), there's no structured data or real page text to ground it. Review the extracted ingredients before relying on the shortfall list for ones you haven't cooked before.
+- **Phone-camera OCR of small shelf price tags will misread text sometimes** (glare, angle, tiny print) — section 3L treats the vision-extracted price/aisle as a prefill to confirm/correct, never auto-saved without a review step.
 
 ## 6. Implementation Phases (Prompting Guide for Claude)
 
@@ -178,3 +215,6 @@ Implemented: `/pantry/scan` (`BarcodeDetector` API, falling back to `@zxing/brow
 
 **Phase 7: The Frontend UI.**
 Implemented: a shared `NavBar` (Pantry/Scan/Recipes/Products) in the root layout, `/` redirecting to `/pantry` as the de facto dashboard, a client-side recipe search/filter on `/recipes`, per-store estimated subtotals on the shopping list, relative "expires in Nd" text with a badge on the pantry use-soon view, and a new `GET /api/recipes/[id]` so the recipe detail page shows the recipe itself (title, ingredients) instead of bare action buttons. The "Ready to Cook" view itself was already built in Phase 5 and needed no new backend work here. Found a genuine build-breaking bug while wiring the nav bar into every page: `cacheComponents: true` blocked prerendering `/recipes/[id]` because `NavBar`'s `usePathname()` was read outside a `<Suspense>` boundary in the shared layout - the same class of issue as the Phase 4 `params`-via-`use()` fix, just surfacing through layout chrome instead of a page this time. Verified every route returns 200 (or a clean 404 for a nonexistent recipe ID) against the live dev server.
+
+**Phase 8: Weekly Meal Planning & Shopping Trip.**
+Add `meal_plans`/`meal_plan_recipes` migration. Build `extractFromText()` (free-text/dish-name ingredient extraction, same multi-provider LLM chain as section 3B, no structured/Readability fallback). Build `/api/meal-plans` (create/list plans, attach existing-or-new recipes) and `GET /api/meal-plans/[id]/shopping-list` (cross-recipe ingredient summing before the existing shortfall/matching/grouping logic from section 3I). Build the `/meal-plan` UI (create a dated weekly plan, add recipes by picking existing ones or typing free text). Build `src/lib/vision/extractPriceAisle.ts` (Gemini multimodal image input) and the `/shopping-trip` page (missing-items checklist, barcode-scan + shelf-tag-photo capture reusing the `/pantry/scan` camera component, confirm-before-save form) plus `POST /api/shopping-trip/resolve` (combined `products` upsert + `inventory_batches` insert, per section 3L). Add "Meal Plan" and "Shopping Trip" to `NavBar`.

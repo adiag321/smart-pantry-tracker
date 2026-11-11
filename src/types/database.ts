@@ -10,6 +10,7 @@ export type Database = {
           price: number | null;
           barcode: string | null;
           last_updated: string;
+          category: string | null;
         };
         Insert: {
           id?: string;
@@ -19,6 +20,7 @@ export type Database = {
           price?: number | null;
           barcode?: string | null;
           last_updated?: string;
+          category?: string | null;
         };
         Update: Partial<Database["public"]["Tables"]["products"]["Insert"]>;
         Relationships: [];
@@ -85,14 +87,30 @@ export type Database = {
           title: string;
           source_url: string | null;
           instructions: string;
-          extraction_method: "structured" | "llm" | "readability" | null;
+          extraction_method:
+            | "structured"
+            | "readability"
+            | "llm"
+            | "groq"
+            | "gemini"
+            | "openrouter"
+            | "nvidia"
+            | null;
         };
         Insert: {
           id?: string;
           title: string;
           source_url?: string | null;
           instructions: string;
-          extraction_method?: "structured" | "llm" | "readability" | null;
+          extraction_method?:
+            | "structured"
+            | "readability"
+            | "llm"
+            | "groq"
+            | "gemini"
+            | "openrouter"
+            | "nvidia"
+            | null;
         };
         Update: Partial<Database["public"]["Tables"]["recipes"]["Insert"]>;
         Relationships: [];
@@ -118,6 +136,51 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "recipe_ingredients_recipe_id_fkey";
+            columns: ["recipe_id"];
+            isOneToOne: false;
+            referencedRelation: "recipes";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      meal_plans: {
+        Row: {
+          id: string;
+          week_start_date: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          week_start_date: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["meal_plans"]["Insert"]>;
+        Relationships: [];
+      };
+      meal_plan_recipes: {
+        Row: {
+          id: string;
+          meal_plan_id: string;
+          recipe_id: string;
+        };
+        Insert: {
+          id?: string;
+          meal_plan_id: string;
+          recipe_id: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["meal_plan_recipes"]["Insert"]
+        >;
+        Relationships: [
+          {
+            foreignKeyName: "meal_plan_recipes_meal_plan_id_fkey";
+            columns: ["meal_plan_id"];
+            isOneToOne: false;
+            referencedRelation: "meal_plans";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "meal_plan_recipes_recipe_id_fkey";
             columns: ["recipe_id"];
             isOneToOne: false;
             referencedRelation: "recipes";

@@ -103,6 +103,19 @@ techniques — see PRD section 5 for the full writeup.
 - [x] **Found and fixed a real build bug, not caught by lint or typecheck:** wrapping `NavBar` (which calls `usePathname()`) directly in the root layout broke `pnpm build` on `/recipes/[id]` — `cacheComponents: true` refuses to prerender a dynamic route when a client hook's value is read outside `<Suspense>` anywhere in its render tree, including shared layout chrome. Fixed by wrapping `<NavBar />` in a `<Suspense>` boundary in `layout.tsx`, same root cause as the earlier `/recipes/[id]` fix in Phase 4 (params via `use()`), just surfacing through a different component this time.
 - [x] Verified every page loads (200) end-to-end against the live dev server: `/`, `/pantry`, `/recipes`, `/products`, `/pantry/scan`, and `GET /api/recipes/[id]` for both a real recipe and a nonexistent one (404 with a clean error body)
 
+## Phase 8: Weekly Meal Planning & Shopping Trip
+
+- [x] Write SQL migration for `meal_plans` and `meal_plan_recipes` tables, update `src/types/database.ts`
+- [x] Build `extractFromText()` (`src/lib/recipes/extractFromText.ts`) — free-text/dish-name ingredient extraction via the same multi-provider LLM chain as `extractLLM.ts`, no structured/Readability fallback
+- [x] Build `/api/meal-plans` routes — `POST`/`GET` create/list dated plans, `POST /api/meal-plans/[id]/recipes` attaches an existing recipe by ID or creates one via `extractFromText()` first
+- [x] Build `GET /api/meal-plans/[id]/shopping-list` — sums `required_quantity` for same-named ingredients across every recipe in the plan (unit-converted first) before reusing the existing matching/availability/cheapest-store/grouping logic from section 3I
+- [x] Build `/meal-plan` UI — create/view the current dated weekly plan, add recipes (pick existing or free-text), view the aggregated missing-items list
+- [x] Build `src/lib/vision/extractPriceAisle.ts` — Gemini multimodal image input, prompt to read price/aisle text from a shelf-tag or website-listing photo
+- [x] Build `/shopping-trip` UI — missing-items checklist from the active plan; tapping an item opens barcode-scan (reusing `/pantry/scan`'s camera component) + shelf-tag photo capture, prefills a confirm-before-save form
+- [x] Build `POST /api/shopping-trip/resolve` — combined `products` upsert (price/aisle/barcode + `price_history` append, same conflict target as `/api/products`) and `inventory_batches` insert (same write path as `/api/inventory`) in one call
+- [x] Add "Meal Plan" and "Shopping Trip" links to `NavBar`
+- [x] Verify end-to-end against live Supabase: a multi-recipe plan with a shared ingredient correctly sums before shortfall; a free-text dish name produces a usable (if approximate) ingredient list; a real barcode scan + shelf-tag photo round-trips through Gemini vision and produces a sane price/aisle prefill; confirming writes both a `products` upsert and an `inventory_batches` row
+
 ---
 
 **Legend:** `[x]` done · `[ ]` not started. Items aren't split into

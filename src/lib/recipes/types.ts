@@ -10,4 +10,6 @@ export type ParsedRecipe = {
   ingredients: ParsedIngredient[];
 };
 
-export type ExtractionMethod = "structured" | "llm" | "readability";
+export type LLMProvider = "groq" | "gemini" | "openrouter" | "nvidia";
+// "llm" is kept only for rows saved before provider-level tracking existed.
+export type ExtractionMethod = "structured" | "readability" | "llm" | LLMProvider;

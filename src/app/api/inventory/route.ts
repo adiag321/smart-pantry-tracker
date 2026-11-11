@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { findMatchingProduct, moreSpecificName } from "@/lib/inventory/findMatchingProduct";
 
 // Logging a purchase (PRD section 3C/3F) - adds a new inventory_batches row.
 // This is the only write path into inventory_batches outside of
@@ -8,7 +9,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 // upserted the same way /api/products does).
 export async function POST(request: NextRequest) {
   const body = await request.json();
-  const { productId, name, store, barcode, quantity, unit, purchaseDate, expiryDate } = body;
+  const { productId, name, store, barcode, category, quantity, unit, purchaseDate, expiryDate } =
+    body;
 
   if (!quantity || quantity <= 0 || !unit) {
     return NextResponse.json(
@@ -33,21 +35,36 @@ export async function POST(request: NextRequest) {
 
   let resolvedProductId = productId;
   if (!resolvedProductId) {
+    const existing = await findMatchingProduct(supabase, name, store);
+
     // Omit `barcode` entirely unless given - upserting `barcode: null` would
     // silently clear an existing barcode on a product re-entered by hand.
-    const { data: product, error: upsertError } = await supabase
-      .from("products")
-      .upsert(
-        {
-          name,
-          store,
-          last_updated: new Date().toISOString(),
-          ...(barcode ? { barcode } : {}),
-        },
-        { onConflict: "name,store", ignoreDuplicates: false },
-      )
-      .select()
-      .single();
+    const { data: product, error: upsertError } = existing
+      ? await supabase
+          .from("products")
+          .update({
+            name: moreSpecificName(existing.name, name),
+            category: category ?? existing.category,
+            last_updated: new Date().toISOString(),
+            ...(barcode ? { barcode } : {}),
+          })
+          .eq("id", existing.id)
+          .select()
+          .single()
+      : await supabase
+          .from("products")
+          .upsert(
+            {
+              name,
+              store,
+              category: category ?? null,
+              last_updated: new Date().toISOString(),
+              ...(barcode ? { barcode } : {}),
+            },
+            { onConflict: "name,store", ignoreDuplicates: false },
+          )
+          .select()
+          .single();
 
     if (upsertError) {
       return NextResponse.json({ error: upsertError.message }, { status: 500 });
