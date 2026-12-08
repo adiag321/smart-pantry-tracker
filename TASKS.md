@@ -35,11 +35,11 @@ techniques — see PRD section 5 for the full writeup.
 
 - [x] Remove `scripts/scraper/`, `.github/workflows/scraper.yml`, `data/`
 - [x] Add unique constraint on `products (name, store)` (`0003_products_unique_constraint.sql`) — now backs the manual-entry upsert instead of a scraper sync
-- [x] Build `/products` manual price/aisle entry form (`src/app/products/page.tsx`)
-- [x] Build `/api/products` route — `GET` lists products, `POST` upserts into `products` and appends to `price_history`
+- [x] Build the manual price/aisle entry form (originally `src/app/products/page.tsx`, now the `/catalog` page at `src/app/catalog/page.tsx`)
+- [x] Build `/api/products` route — `GET` lists products with in-stock flags (`POST` was later replaced by `/api/products/resolve`)
 - [x] Build `/api/cron/keep-alive` route, secured with `CRON_SECRET` bearer token, exempted from the password-gate proxy
 - [x] Add `vercel.json` with a daily Vercel Cron job hitting the keep-alive route
-- [x] Apply `0003_products_unique_constraint.sql` against the live Supabase project — verified via direct upsert test (constraint present, update-not-duplicate behavior confirmed) and via the real `/api/products` HTTP route end-to-end
+- [x] Apply `0003_products_unique_constraint.sql` against the live Supabase project — verified via direct upsert test (constraint present, update-not-duplicate behavior confirmed) and via the real product-upsert HTTP route end-to-end (the write path has since moved to `/api/products/resolve`)
 - [x] Clean up now-unused repo secrets (`WALMART_STORE_ID`, `HEB_STORE_ID`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`) on GitHub — no workflow needs them anymore
 - [ ] Deploy to Vercel and set env vars there (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_SHARED_PASSWORD`, `CRON_SECRET`) — **user action**; app currently only runs locally, nothing is live on the internet yet
 
@@ -77,31 +77,31 @@ techniques — see PRD section 5 for the full writeup.
 
 ## Phase 5: Pantry Intelligence Features
 
-- [x] Expiry tracking "use soon" view — `GET /api/pantry` (`?days=`, default 3), joins `inventory_batches` to `products`, sorts by `expiry_date` ascending with nulls last, flags `useSoon` per batch
+- [x] ~~Expiry tracking "use soon" view~~ — **removed**: expiry dates are gone (`expiry_date` dropped in `0015_remove_expiry_and_push.sql`); `GET /api/pantry` now returns every `inventory_batches` row with stock on hand, joined to its product and ordered by `purchase_date`
 - [x] "What can I cook now" / "almost there" reverse-match view — `src/lib/recipes/readyToCook.ts` + `GET /api/recipes/ready-to-cook`, reusing the same `matchProducts`/`getAvailableQuantity`/unit-conversion logic the cook/shopping-list routes use; "ready" = 0 missing ingredients, "almost" = 1–2 missing
-- [x] Price-history sparklines per product — `GET /api/products/[id]/price-history` (`?weeks=`, default 8) plus a minimal inline-SVG `src/components/Sparkline.tsx` (no charting library needed for a single polyline)
-- [x] `/pantry` UI — use-soon list with sparklines, ready-to-cook/almost-there recipe lists
-- [x] **Verified end-to-end against live Supabase data**: extracted a real food.com recipe (6 ingredients), stocked inventory for 5 of them via `POST /api/inventory` — confirmed the recipe correctly landed in "almost there" with exactly the one genuinely-unmatched ingredient listed; stocked the 6th and confirmed it moved to "ready to cook" with an empty missing list. Also confirmed a batch with an expiry 3 days out was flagged `useSoon: true`, and that two sequential price entries on the same product produced a two-point price-history series.
+- [x] ~~Price-history sparklines per product~~ — **removed**: the `GET /api/products/[id]/price-history` route and `src/components/Sparkline.tsx` are gone; `price_history` is still appended to on every price write, but nothing charts it
+- [x] `/pantry` UI — in-stock list grouped by category (one card per product name, drag-and-drop recategorization); the ready-to-cook / almost-there lists now live on `/home`
+- [x] **Verified end-to-end against live Supabase data**: extracted a real food.com recipe (6 ingredients), stocked inventory for 5 of them via `POST /api/inventory` — confirmed the recipe correctly landed in "almost there" with exactly the one genuinely-unmatched ingredient listed; stocked the 6th and confirmed it moved to "ready to cook" with an empty missing list.
 
 ## Phase 6: Barcode Logging & PWA
 
-- [x] Camera-based barcode scanner — `/pantry/scan`, tries the native `BarcodeDetector` API first (Chrome/Edge/Android), falls back to `@zxing/browser` decoding the same `getUserMedia` video element for Safari/iOS and Firefox, which don't implement `BarcodeDetector`
+- [x] Camera-based barcode scanner — `/scan`, tries the native `BarcodeDetector` API first (Chrome/Edge/Android), falls back to `@zxing/browser` decoding the same `getUserMedia` video element for Safari/iOS and Firefox, which don't implement `BarcodeDetector`
 - [x] Barcode lookup against a free UPC database — `src/lib/barcode/lookupUpc.ts` (Open Food Facts, no API key), `GET /api/barcode/[upc]` checks our own `products.barcode` first (reuses known store/price/aisle) before falling back to Open Food Facts for a bare product name; 404s with `source: "none"` when neither has it, and the scan UI degrades to manual entry with the UPC pre-filled per PRD section 3F
-- [x] `POST /api/inventory` — the write path barcode-scanning (and manual pantry logging) actually needed; resolves an existing product by `productId` or upserts by `name`+`store` (mirroring `/api/products`'s upsert), explicitly omitting `barcode` from the upsert payload unless provided so a manual re-entry can't silently null out a previously-scanned barcode
+- [x] `POST /api/inventory` — the write path barcode-scanning (and manual pantry logging) actually needed; resolves an existing product by `productId` or upserts by `name`+`store` (mirroring `/api/products/resolve`'s upsert), explicitly omitting `barcode` from the upsert payload unless provided so a manual re-entry can't silently null out a previously-scanned barcode
 - [x] `manifest.json` + a hand-rolled service worker (`public/sw.js`) for installable, partially-offline use — caches the app shell (static pages) on install, always network-first for `/api/*` since the app is nothing but live Supabase data; `src/proxy.ts` exempted `/manifest.json`, `/sw.js`, and `/icon*` from the password gate so the browser can fetch them unauthenticated
 - [x] **Verified end-to-end against live external services and Supabase, not just code review**: looked up a real UPC (Diet Coke, `0049000028911`) against the live Open Food Facts API and got back a real product name; looked up a known-invalid UPC and confirmed a clean 404 with `source: "none"`; logged a batch from that scan via `POST /api/inventory`, then re-looked-up the same UPC and confirmed it now resolves via `source: "products"` (our own table) instead of hitting Open Food Facts again; confirmed a manual price update afterward left the scanned barcode intact rather than nulling it out
 - [ ] Actual camera permission/scan flow (`BarcodeDetector` vs. `@zxing/browser` fallback) needs manual verification in a real browser on a real device — this can't be exercised headlessly from the CLI
 
 ## Phase 7: The Frontend UI
 
-- [x] Shared `NavBar` (Pantry / Scan / Recipes / Products) in the root layout, hidden on `/login` — makes `/pantry` the de facto home screen (`/` now redirects there) instead of the leftover create-next-app boilerplate
-- [x] Pantry dashboard polish (expiry flags, price sparklines) — use-soon batches now show human-readable relative expiry ("expires in 2d" / "expired 3d ago") with a red badge instead of a raw date, plus item counts in each section heading
+- [x] Shared `NavBar` in the root layout, hidden on `/login` — replaced the leftover create-next-app boilerplate; it has since grown into Home / Inventory / Meal Plan / Shopping Trip / Recipes / All Products plus a Scan quick-action and a mobile bottom dock, with `/` redirecting to `/home`
+- [x] ~~Pantry dashboard polish (expiry flags, price sparklines)~~ — **removed** along with expiry tracking and sparklines; the Inventory page now groups in-stock items by category instead
 - [x] Recipe search/input bar — client-side filter on `/recipes` by title or ingredient name (no new endpoint needed, `GET /api/recipes` already returns `recipe_ingredients`)
-- [x] "Ready to Cook" view — already built in Phase 5 (`/pantry`'s ready-to-cook/almost-there sections); left as-is, just restyled with counts
+- [x] "Ready to Cook" view — already built in Phase 5; left as-is, just restyled with counts (it now anchors the `/home` dashboard)
 - [x] Shopping List view (grouped by store, sorted by aisle) — added a per-store estimated subtotal (sum of matched products' listed price; flags how many items had no price recorded)
 - [x] Added `GET /api/recipes/[id]` (didn't exist before) so `/recipes/[id]` can actually show the recipe's title/ingredients instead of just bare "Cook"/"Shopping list" buttons with no context
 - [x] **Found and fixed a real build bug, not caught by lint or typecheck:** wrapping `NavBar` (which calls `usePathname()`) directly in the root layout broke `pnpm build` on `/recipes/[id]` — `cacheComponents: true` refuses to prerender a dynamic route when a client hook's value is read outside `<Suspense>` anywhere in its render tree, including shared layout chrome. Fixed by wrapping `<NavBar />` in a `<Suspense>` boundary in `layout.tsx`, same root cause as the earlier `/recipes/[id]` fix in Phase 4 (params via `use()`), just surfacing through a different component this time.
-- [x] Verified every page loads (200) end-to-end against the live dev server: `/`, `/pantry`, `/recipes`, `/products`, `/pantry/scan`, and `GET /api/recipes/[id]` for both a real recipe and a nonexistent one (404 with a clean error body)
+- [x] Verified every page loads (200) end-to-end against the live dev server: `/`, `/pantry`, `/recipes`, `/catalog`, `/scan`, and `GET /api/recipes/[id]` for both a real recipe and a nonexistent one (404 with a clean error body)
 
 ## Phase 8: Weekly Meal Planning & Shopping Trip
 
@@ -110,11 +110,11 @@ techniques — see PRD section 5 for the full writeup.
 - [x] Build `/api/meal-plans` routes — `POST`/`GET` create/list dated plans, `POST /api/meal-plans/[id]/recipes` attaches an existing recipe by ID or creates one via `extractFromText()` first
 - [x] Build `GET /api/meal-plans/[id]/shopping-list` — sums `required_quantity` for same-named ingredients across every recipe in the plan (unit-converted first) before reusing the existing matching/availability/cheapest-store/grouping logic from section 3I
 - [x] Build `/meal-plan` UI — create/view the current dated weekly plan, add recipes (pick existing or free-text), view the aggregated missing-items list
-- [x] Build `src/lib/vision/extractPriceAisle.ts` — Gemini multimodal image input, prompt to read price/aisle text from a shelf-tag or website-listing photo
-- [x] Build `/shopping-trip` UI — missing-items checklist from the active plan; tapping an item opens barcode-scan (reusing `/pantry/scan`'s camera component) + shelf-tag photo capture, prefills a confirm-before-save form
-- [x] Build `POST /api/shopping-trip/resolve` — combined `products` upsert (price/aisle/barcode + `price_history` append, same conflict target as `/api/products`) and `inventory_batches` insert (same write path as `/api/inventory`) in one call
+- [x] ~~Build `src/lib/vision/extractPriceAisle.ts` (Gemini shelf-tag/listing photo reading)~~ — **removed**: Gemini vision is now used to read whole receipts instead (`src/lib/receipts/extractReceipt.ts`)
+- [x] Build `/shopping-trip` UI — missing-items checklist from the active plan, groupable by dish or by store/aisle; each row expands to a confirm-before-save form for price, aisle and quantity
+- [x] ~~Build `POST /api/shopping-trip/resolve`~~ — **superseded**: the same combined write now lives in `POST /api/products/resolve` (products upsert + `price_history` append, plus an `inventory_batches` insert when a quantity/unit is given), which the catalog and shopping-trip pages both call
 - [x] Add "Meal Plan" and "Shopping Trip" links to `NavBar`
-- [x] Verify end-to-end against live Supabase: a multi-recipe plan with a shared ingredient correctly sums before shortfall; a free-text dish name produces a usable (if approximate) ingredient list; a real barcode scan + shelf-tag photo round-trips through Gemini vision and produces a sane price/aisle prefill; confirming writes both a `products` upsert and an `inventory_batches` row
+- [x] Verify end-to-end against live Supabase: a multi-recipe plan with a shared ingredient correctly sums before shortfall; a free-text dish name produces a usable (if approximate) ingredient list; confirming a row writes both a `products` upsert and an `inventory_batches` row
 
 ---
 
