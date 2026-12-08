@@ -3,7 +3,7 @@
 // from the network since this app is nothing but live Supabase data. API
 // routes are therefore never cached.
 const CACHE_NAME = "pantry-shell-v1";
-const SHELL_URLS = ["/login", "/pantry", "/products", "/recipes", "/manifest.json"];
+const SHELL_URLS = ["/login", "/pantry", "/catalog", "/recipes", "/manifest.json"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
