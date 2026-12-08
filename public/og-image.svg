@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#faf6ef"/>
+  <rect x="36" y="36" width="1128" height="558" rx="28" fill="none" stroke="#e7dcc8" stroke-width="2"/>
+
+  <!-- Basket mark -->
+  <g transform="translate(96,96)">
+    <rect width="88" height="88" rx="20" fill="#4b7a53"/>
+    <path d="M25 33h38v5.5A19 19 0 0 1 44 57.5 19 19 0 0 1 25 38.5V33z" fill="#faf6ef"/>
+    <rect x="36" y="19" width="5.5" height="14" fill="#faf6ef"/>
+    <rect x="46.5" y="19" width="5.5" height="14" fill="#faf6ef"/>
+  </g>
+
+  <text x="96" y="272" font-family="Georgia, 'Times New Roman', serif" font-size="76" fill="#2b2520" font-weight="600">Inventory+</text>
+
+  <text x="98" y="330" font-family="Georgia, 'Times New Roman', serif" font-size="30" fill="#4b7a53" font-style="italic">Smart Pantry &amp; Grocery Tracker</text>
+
+  <text x="98" y="400" font-family="Helvetica, Arial, sans-serif" font-size="24" fill="#8c7f6d">Kitchen inventory, weekly meal planning, recipe parsing,</text>
+  <text x="98" y="434" font-family="Helvetica, Arial, sans-serif" font-size="24" fill="#8c7f6d">and aisle-sorted shopping trips - all in one calm place.</text>
+
+  <g transform="translate(98,480)">
+    <rect width="168" height="44" rx="22" fill="#e7efe3"/>
+    <text x="24" y="29" font-family="Helvetica, Arial, sans-serif" font-size="18" fill="#3d6544" font-weight="600">Pantry</text>
+  </g>
+  <g transform="translate(278,480)">
+    <rect width="168" height="44" rx="22" fill="#e7efe3"/>
+    <text x="24" y="29" font-family="Helvetica, Arial, sans-serif" font-size="18" fill="#3d6544" font-weight="600">Meal Plan</text>
+  </g>
+  <g transform="translate(458,480)">
+    <rect width="190" height="44" rx="22" fill="#e7efe3"/>
+    <text x="24" y="29" font-family="Helvetica, Arial, sans-serif" font-size="18" fill="#3d6544" font-weight="600">Shopping Trip</text>
+  </g>
+</svg>
