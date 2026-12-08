@@ -3,3 +3,12 @@ allowBuilds:
   protobufjs: true
   sharp: false
   unrs-resolver: false
+# eslint-config-next requires next/dist/compiled/babel/eslint-parser but
+# doesn't declare next as a dependency. With node_modules symlinked out to
+# ~/.pnpm-node-modules-mirror, Node resolves from the mirror's real path and
+# can't walk up to the project's own `next`, so ESLint crashed on startup.
+# Declaring the peer makes pnpm link `next` beside eslint-config-next.
+packageExtensions:
+  eslint-config-next:
+    peerDependencies:
+      next: "*"
