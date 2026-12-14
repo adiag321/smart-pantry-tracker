@@ -7,7 +7,18 @@ const SYSTEM_PROMPT =
   'valid JSON object with keys: title, instructions, ingredients (array of ' +
   "objects with name, amount, unit). instructions should be plain text with " +
   "steps separated by newlines. amount should be a number or null; unit " +
-  "should be a short string (e.g. \"cup\", \"oz\") or null.";
+  "should be a short string (e.g. \"cup\", \"oz\") or null. The ingredient " +
+  "name must be ONLY the plain grocery/product name - strip any " +
+  "preparation instructions (chopped, sliced, diced, minced, slit, grated, " +
+  "softened, melted, etc.) and parenthetical notes, even if the source " +
+  "text includes them. For example, \"Tomato, Chopped\" -> \"Tomato\", " +
+  "\"Onion, Thinly Sliced\" -> \"Onion\", \"Green Chilies, Slit\" -> " +
+  "\"Green Chilies\". If the source lists the same base ingredient more " +
+  "than once in different forms (e.g. sliced onions cooked into the dish " +
+  "and separately listed fried onions used as garnish), merge them into " +
+  "ONE ingredient entry under the plain base name with the combined " +
+  "amount - do not keep a second entry like \"Fried Onions\"; mention the " +
+  "garnish prep in the instructions text instead.";
 
 // Page text is truncated before being sent to any provider - keeps token
 // usage (and cost/rate-limit pressure) down, and recipe pages rarely need
@@ -132,6 +143,30 @@ async function tryNvidia(pageText: string): Promise<ParsedRecipe | null> {
   return content ? parseModelJson(content) : null;
 }
 
+const PROVIDER_TIMEOUT_MS = 20_000;
+
+// None of the provider SDKs below were given a request timeout, so a
+// hung upstream call (rather than an error) left the "Adding…" button
+// spinning indefinitely with no way out except reloading the page. This
+// races each provider against a timer and moves on to the next one (or
+// gives up) if it doesn't respond in time - the underlying HTTP request
+// isn't cancelled, but the caller is no longer blocked on it.
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 // Tries every LLM provider that has an API key configured, in order, and
 // returns the first successful parse (plus which provider produced it, so
 // the UI can show that instead of a generic "llm" label). None configured
@@ -148,7 +183,7 @@ export async function extractLLM(pageText: string): Promise<LLMExtractionResult 
 
   for (const [provider, tryProvider] of providers) {
     try {
-      const recipe = await tryProvider(pageText);
+      const recipe = await withTimeout(tryProvider(pageText), PROVIDER_TIMEOUT_MS, provider);
       if (recipe) return { recipe, provider };
     } catch (err) {
       console.error(`LLM provider ${provider} failed:`, err);

@@ -8,3 +8,4 @@ export function toTitleCase(str: string): string {
     .toLowerCase()
     .replace(/(^|[\s\-\/\(\[,])([a-z])/g, (_, sep, char) => sep + char.toUpperCase());
 }
+

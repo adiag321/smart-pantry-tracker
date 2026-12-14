@@ -4,6 +4,8 @@ import { useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
+const FEATURES = ["Pantry", "Meal Plan", "Shopping Trip"];
+
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -30,7 +32,7 @@ function LoginForm() {
         return;
       }
 
-      router.push(searchParams.get("redirectTo") ?? "/pantry");
+      router.push(searchParams.get("redirectTo") ?? "/home");
       router.refresh();
     } catch {
       setError("Network error. Please try again.");
@@ -40,8 +42,8 @@ function LoginForm() {
 
   return (
     <div className="w-full max-w-sm">
-      <div className="mb-6 flex flex-col items-center text-center">
-        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-accent-foreground shadow-md">
+      <div className="mb-7 flex flex-col items-center text-center">
+        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-3xl bg-accent text-accent-foreground shadow-md">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -49,23 +51,33 @@ function LoginForm() {
             strokeWidth="1.8"
             strokeLinecap="round"
             strokeLinejoin="round"
-            className="h-6 w-6"
+            className="h-7 w-7"
           >
             <rect x="4" y="3" width="16" height="18" rx="2" />
             <path d="M4 10h16M9 3v7M9 21v-7" />
           </svg>
         </div>
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">
+        <h1 className="font-serif text-4xl font-semibold tracking-tight text-foreground">
           Inventory<span className="text-accent">+</span>
         </h1>
-        <p className="mt-1 text-sm text-muted">
-          Smart kitchen inventory, meal planning &amp; shopping
+        <p className="mt-2 max-w-[22rem] text-sm text-muted">
+          Smart kitchen inventory, weekly meal planning &amp; aisle-sorted shopping trips - all in one calm place.
         </p>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
+          {FEATURES.map((f) => (
+            <span
+              key={f}
+              className="rounded-full bg-accent-soft px-3 py-1 text-xs font-semibold text-accent"
+            >
+              {f}
+            </span>
+          ))}
+        </div>
       </div>
 
       <form
         onSubmit={handleSubmit}
-        className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-6 shadow-sm"
+        className="flex flex-col gap-4 rounded-3xl border border-border bg-card p-6 shadow-sm"
       >
         <div>
           <label
@@ -115,7 +127,12 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <main className="relative flex min-h-screen flex-col items-center justify-center px-4 py-10">
+    <main className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 py-10">
+      {/* Soft decorative glow - purely cosmetic, sits behind the card */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute left-1/2 top-1/2 h-[36rem] w-[36rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent/10 blur-3xl"
+      />
       <div className="absolute right-4 top-4 sm:right-6 sm:top-6">
         <ThemeToggle />
       </div>

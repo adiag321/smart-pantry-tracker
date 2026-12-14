@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { matchProducts, type Product } from "@/lib/inventory/matchProducts";
-import { getAvailableQuantity } from "@/lib/inventory/availability";
+import type { Product } from "@/lib/inventory/matchProducts";
+import { loadPantrySnapshot } from "@/lib/inventory/pantrySnapshot";
+import { isAlwaysAvailable } from "@/lib/inventory/alwaysAvailable";
 
 type ShoppingListItem = {
   ingredient: string;
   neededQuantity: number;
   unit: string | null;
-  store: "Walmart" | "HEB" | null;
+  store: "Walmart" | "HEB" | "Costco" | "Trader Joe's" | null;
   aisle: string | null;
   price: number | null;
 };
@@ -34,10 +35,10 @@ export async function GET(
   const { id: recipeId } = await context.params;
   const supabase = createAdminClient();
 
-  const { data: ingredients, error: ingredientsError } = await supabase
-    .from("recipe_ingredients")
-    .select("*")
-    .eq("recipe_id", recipeId);
+  const [{ data: ingredients, error: ingredientsError }, pantry] = await Promise.all([
+    supabase.from("recipe_ingredients").select("*").eq("recipe_id", recipeId),
+    loadPantrySnapshot(supabase),
+  ]);
 
   if (ingredientsError) {
     return NextResponse.json({ error: ingredientsError.message }, { status: 500 });
@@ -46,29 +47,30 @@ export async function GET(
     return NextResponse.json({ error: "Recipe not found" }, { status: 404 });
   }
 
-  const items: ShoppingListItem[] = [];
-
-  for (const ingredient of ingredients) {
-    const products = await matchProducts(supabase, ingredient.standardized_name);
-    const available = await getAvailableQuantity(
-      supabase,
+  // Resolved in memory against one pantry snapshot; tap water is never a
+  // shopping-list line.
+  const resolved = ingredients.map((ingredient) => {
+    if (isAlwaysAvailable(ingredient.standardized_name)) return null;
+    const products = pantry.matchProducts(ingredient.standardized_name);
+    const available = pantry.availableQuantity(
       products.map((p) => p.id),
       ingredient.unit,
     );
 
     const shortfall = ingredient.required_quantity - available;
-    if (shortfall <= 0) continue;
+    if (shortfall <= 0) return null;
 
     const chosen = pickCheapest(products);
-    items.push({
+    return {
       ingredient: ingredient.standardized_name,
       neededQuantity: shortfall,
       unit: ingredient.unit || null,
       store: chosen?.store ?? null,
       aisle: chosen?.aisle ?? null,
       price: chosen?.price ?? null,
-    });
-  }
+    };
+  });
+  const items: ShoppingListItem[] = resolved.filter((item): item is ShoppingListItem => item !== null);
 
   const grouped = Object.groupBy(items, (item) => item.store ?? "Unknown store");
   for (const storeItems of Object.values(grouped)) {

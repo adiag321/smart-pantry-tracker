@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { extractFromText } from "@/lib/recipes/extractFromText";
 import { ingestRecipeFromUrl } from "@/lib/recipes/ingestFromUrl";
 import type { LLMProvider, ParsedRecipe } from "@/lib/recipes/types";
+import { cleanIngredientName } from "@/lib/format/ingredientName";
 
 async function saveFreeTextRecipe(parsed: ParsedRecipe, provider: LLMProvider) {
   const supabase = createAdminClient();
@@ -26,7 +27,7 @@ async function saveFreeTextRecipe(parsed: ParsedRecipe, provider: LLMProvider) {
       .insert(
         parsed.ingredients.map((i) => ({
           recipe_id: recipe.id,
-          standardized_name: i.name,
+          standardized_name: cleanIngredientName(i.name),
           required_quantity: i.amount ?? 0,
           unit: i.unit ?? "",
         })),
@@ -51,7 +52,11 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id: mealPlanId } = await params;
-  const { recipeId, url, dishText } = await request.json();
+  const { recipeId, url, dishText, scale } = await request.json();
+
+  if (scale !== undefined && (typeof scale !== "number" || scale <= 0)) {
+    return NextResponse.json({ error: "scale must be a positive number" }, { status: 400 });
+  }
 
   if (!recipeId && !url && !dishText) {
     return NextResponse.json(
@@ -70,18 +75,37 @@ export async function POST(
     }
     resolvedRecipeId = result.recipe.id;
   } else if (!resolvedRecipeId && dishText) {
-    const extracted = await extractFromText(dishText);
-    if (!extracted) {
-      return NextResponse.json(
-        { error: "Could not extract a recipe from this description" },
-        { status: 422 },
-      );
-    }
-    try {
-      const recipe = await saveFreeTextRecipe(extracted.recipe, extracted.provider);
-      resolvedRecipeId = recipe.id;
-    } catch (err) {
-      return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    // Reuse a saved recipe with the same title instead of re-asking the LLM
+    // every time the same dish name is typed.
+    const { data: existingRecipe } = await supabase
+      .from("recipes")
+      .select("id")
+      .ilike("title", dishText.trim())
+      .limit(1)
+      .maybeSingle();
+
+    if (existingRecipe) {
+      resolvedRecipeId = existingRecipe.id;
+    } else {
+      const { data: walmartProducts } = await supabase
+        .from("products")
+        .select("name")
+        .eq("store", "Walmart");
+      const walmartIngredients = walmartProducts?.map((p) => p.name) ?? [];
+
+      const extracted = await extractFromText(dishText, walmartIngredients);
+      if (!extracted) {
+        return NextResponse.json(
+          { error: "Could not extract a recipe from this description" },
+          { status: 422 },
+        );
+      }
+      try {
+        const recipe = await saveFreeTextRecipe(extracted.recipe, extracted.provider);
+        resolvedRecipeId = recipe.id;
+      } catch (err) {
+        return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+      }
     }
   }
 
@@ -91,7 +115,54 @@ export async function POST(
 
   const { data: mealPlanRecipe, error } = await supabase
     .from("meal_plan_recipes")
-    .insert({ meal_plan_id: mealPlanId, recipe_id: resolvedRecipeId })
+    .insert({ meal_plan_id: mealPlanId, recipe_id: resolvedRecipeId, scale: scale ?? 1 })
+    .select("*, recipes(*, recipe_ingredients(*))")
+    .single();
+
+  if (error) {
+    if (error.code === "23505") {
+      return NextResponse.json(
+        { error: "This recipe is already on this week's meal plan." },
+        { status: 409 },
+      );
+    }
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+  return NextResponse.json({ mealPlanRecipe });
+}
+
+// Updates a single meal_plan_recipes row's scale (e.g. 2 = double the
+// recipe) and/or its shopping-list status after it's already on the plan -
+// the shopping-list route reads both when aggregating.
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id: mealPlanId } = await params;
+  const { mealPlanRecipeId, scale, addedToList } = await request.json();
+
+  const scaleValid = typeof scale === "number" && scale > 0;
+  if (!mealPlanRecipeId || (!scaleValid && typeof addedToList !== "boolean")) {
+    return NextResponse.json(
+      { error: "mealPlanRecipeId and a positive scale or addedToList are required" },
+      { status: 400 },
+    );
+  }
+
+  // addedToList flips a dish's shopping-list status by hand: false puts it
+  // back to "Not added" so the next Calculate includes it again.
+  const update: { scale?: number; added_to_list_at?: string | null } = {};
+  if (scaleValid) update.scale = scale;
+  if (typeof addedToList === "boolean") {
+    update.added_to_list_at = addedToList ? new Date().toISOString() : null;
+  }
+
+  const supabase = createAdminClient();
+  const { data: mealPlanRecipe, error } = await supabase
+    .from("meal_plan_recipes")
+    .update(update)
+    .eq("id", mealPlanRecipeId)
+    .eq("meal_plan_id", mealPlanId)
     .select("*, recipes(*, recipe_ingredients(*))")
     .single();
 

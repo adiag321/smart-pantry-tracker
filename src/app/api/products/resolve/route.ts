@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { findMatchingProduct, moreSpecificName } from "@/lib/inventory/findMatchingProduct";
+import { loadIngredientAliases, canonicalIngredientName } from "@/lib/inventory/ingredientAliases";
 import { toTitleCase } from "@/lib/format/titleCase";
+import { isStoreName } from "@/lib/inventory/stores";
 
 // Combined product save (PRD section 3A/3F/3L): upserts `products` (same
 // upsert-by-(name,store) + price_history append as the old /api/products
@@ -16,14 +18,17 @@ export async function POST(request: NextRequest) {
   const body = await request.json();
   const rawName = typeof body.name === "string" ? body.name.trim() : "";
   const name = toTitleCase(rawName);
-  const { store, aisle, price, barcode, category, quantity, unit, purchaseDate, expiryDate } =
+  const { store, aisle, price, barcode, category, quantity, unit, purchaseDate } =
     body;
 
   if (!name || !store) {
     return NextResponse.json({ error: "name and store are required" }, { status: 400 });
   }
-  if (store !== "Walmart" && store !== "HEB") {
-    return NextResponse.json({ error: "store must be 'Walmart' or 'HEB'" }, { status: 400 });
+  if (!isStoreName(store)) {
+    return NextResponse.json({ error: "store must be a supported store" }, { status: 400 });
+  }
+  if (price != null && (typeof price !== "number" || Number.isNaN(price) || price < 0)) {
+    return NextResponse.json({ error: "price must be a non-negative number" }, { status: 400 });
   }
   const logsPurchase = quantity != null || unit;
   if (logsPurchase && (!quantity || quantity <= 0 || !unit)) {
@@ -36,6 +41,12 @@ export async function POST(request: NextRequest) {
   const supabase = createAdminClient();
 
   const existing = await findMatchingProduct(supabase, name, store);
+  const aliases = await loadIngredientAliases(supabase);
+  const canonical = canonicalIngredientName(
+    existing ? moreSpecificName(existing.name, name) : name,
+    aliases,
+  );
+
   const { data: product, error: upsertError } = existing
     ? await supabase
         .from("products")
@@ -44,6 +55,7 @@ export async function POST(request: NextRequest) {
           aisle: aisle ?? null,
           price: price ?? null,
           category: category ?? existing.category,
+          canonical_ingredient: canonical,
           last_updated: new Date().toISOString(),
           ...(barcode ? { barcode } : {}),
         })
@@ -59,6 +71,7 @@ export async function POST(request: NextRequest) {
             aisle: aisle ?? null,
             price: price ?? null,
             category: category ?? null,
+            canonical_ingredient: canonical,
             last_updated: new Date().toISOString(),
             ...(barcode ? { barcode } : {}),
           },
@@ -92,7 +105,6 @@ export async function POST(request: NextRequest) {
       quantity_remaining: quantity,
       unit,
       purchase_date: purchaseDate ?? new Date().toISOString(),
-      expiry_date: expiryDate ?? null,
     })
     .select()
     .single();

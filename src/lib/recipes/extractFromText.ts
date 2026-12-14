@@ -15,12 +15,33 @@ const SYSTEM_PROMPT =
   'with keys: title, instructions, ingredients (array of objects with ' +
   "name, amount, unit). instructions should be plain text with steps " +
   "separated by newlines. amount should be a number or null; unit should " +
-  "be a short string (e.g. \"cup\", \"oz\") or null.";
+  "be a short string (e.g. \"cup\", \"oz\") or null. The ingredient name " +
+  "must be ONLY the plain grocery/product name - do not include " +
+  "preparation instructions (chopped, sliced, diced, minced, slit, " +
+  "grated, softened, melted, etc.) or parenthetical notes. For example: " +
+  "\"Tomato\" not \"Tomato, Chopped\"; \"Onion\" not \"Onion, Thinly " +
+  "Sliced\"; \"Green Chilies\" not \"Green Chilies, Slit\". If the same " +
+  "dish uses the same base ingredient more than once in different forms " +
+  "(e.g. sliced onions cooked into the base and extra fried onions used " +
+  "as garnish), list that ingredient ONCE under its plain base name with " +
+  "the combined amount - do not add a second ingredient entry like " +
+  "\"Fried Onions\" for the garnish; mention the garnish prep in the " +
+  "instructions text instead. If a list of Walmart products is provided, " +
+  "prefer naming each ingredient to match the closest Walmart product name " +
+  "from that list whenever one reasonably applies, so the ingredient maps " +
+  "to something actually sold at Walmart - but still only include " +
+  "ingredients the dish actually needs, and do not force a Walmart match " +
+  "for ingredients that have none.";
 
 const MAX_INPUT_CHARS = 2_000;
+const MAX_WALMART_INGREDIENTS = 300;
 
-function buildUserPrompt(dishText: string): string {
-  return `Dish: ${dishText.slice(0, MAX_INPUT_CHARS)}`;
+function buildUserPrompt(dishText: string, walmartIngredients?: string[]): string {
+  const dishLine = `Dish: ${dishText.slice(0, MAX_INPUT_CHARS)}`;
+  if (!walmartIngredients || walmartIngredients.length === 0) return dishLine;
+
+  const list = walmartIngredients.slice(0, MAX_WALMART_INGREDIENTS).join(", ");
+  return `${dishLine}\n\nAvailable Walmart products: ${list}`;
 }
 
 function normalizeIngredient(raw: unknown): ParsedIngredient | null {
@@ -58,7 +79,7 @@ function parseModelJson(raw: string): ParsedRecipe | null {
   return { title, instructions, ingredients };
 }
 
-async function tryGroq(dishText: string): Promise<ParsedRecipe | null> {
+async function tryGroq(dishText: string, walmartIngredients?: string[]): Promise<ParsedRecipe | null> {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) return null;
 
@@ -69,7 +90,7 @@ async function tryGroq(dishText: string): Promise<ParsedRecipe | null> {
     response_format: { type: "json_object" },
     messages: [
       { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: buildUserPrompt(dishText) },
+      { role: "user", content: buildUserPrompt(dishText, walmartIngredients) },
     ],
   });
 
@@ -77,7 +98,7 @@ async function tryGroq(dishText: string): Promise<ParsedRecipe | null> {
   return content ? parseModelJson(content) : null;
 }
 
-async function tryGemini(dishText: string): Promise<ParsedRecipe | null> {
+async function tryGemini(dishText: string, walmartIngredients?: string[]): Promise<ParsedRecipe | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
 
@@ -85,7 +106,7 @@ async function tryGemini(dishText: string): Promise<ParsedRecipe | null> {
   const ai = new GoogleGenAI({ apiKey });
   const response = await ai.models.generateContent({
     model: process.env.GEMINI_MODEL || "gemini-flash-lite-latest",
-    contents: buildUserPrompt(dishText),
+    contents: buildUserPrompt(dishText, walmartIngredients),
     config: {
       systemInstruction: SYSTEM_PROMPT,
       responseMimeType: "application/json",
@@ -95,7 +116,7 @@ async function tryGemini(dishText: string): Promise<ParsedRecipe | null> {
   return response.text ? parseModelJson(response.text) : null;
 }
 
-async function tryOpenRouter(dishText: string): Promise<ParsedRecipe | null> {
+async function tryOpenRouter(dishText: string, walmartIngredients?: string[]): Promise<ParsedRecipe | null> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) return null;
 
@@ -106,7 +127,7 @@ async function tryOpenRouter(dishText: string): Promise<ParsedRecipe | null> {
     response_format: { type: "json_object" },
     messages: [
       { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: buildUserPrompt(dishText) },
+      { role: "user", content: buildUserPrompt(dishText, walmartIngredients) },
     ],
   });
 
@@ -114,7 +135,7 @@ async function tryOpenRouter(dishText: string): Promise<ParsedRecipe | null> {
   return content ? parseModelJson(content) : null;
 }
 
-async function tryNvidia(dishText: string): Promise<ParsedRecipe | null> {
+async function tryNvidia(dishText: string, walmartIngredients?: string[]): Promise<ParsedRecipe | null> {
   const apiKey = process.env.NVIDIA_API_KEY;
   if (!apiKey) return null;
 
@@ -124,7 +145,7 @@ async function tryNvidia(dishText: string): Promise<ParsedRecipe | null> {
     model: process.env.NVIDIA_MODEL || "openai/gpt-oss-20b",
     messages: [
       { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: buildUserPrompt(dishText) },
+      { role: "user", content: buildUserPrompt(dishText, walmartIngredients) },
     ],
   });
 
@@ -132,13 +153,38 @@ async function tryNvidia(dishText: string): Promise<ParsedRecipe | null> {
   return content ? parseModelJson(content) : null;
 }
 
+const PROVIDER_TIMEOUT_MS = 20_000;
+
+// None of the provider SDKs below were given a request timeout, so a hung
+// upstream call left the "Adding…" button spinning indefinitely with no
+// way out except reloading the page. Races each provider against a timer
+// and moves on (or gives up) if it doesn't respond in time.
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 // Tries every LLM provider that has an API key configured, in order, and
 // returns the first successful parse plus which provider produced it.
 // Unlike extractLLM, there is no fallback extraction method after this -
 // the caller is responsible for surfacing a clear error to the user if
 // every provider is unconfigured or fails.
-export async function extractFromText(dishText: string): Promise<FreeTextExtractionResult | null> {
-  const providers: [LLMProvider, (dishText: string) => Promise<ParsedRecipe | null>][] = [
+export async function extractFromText(
+  dishText: string,
+  walmartIngredients?: string[],
+): Promise<FreeTextExtractionResult | null> {
+  const providers: [LLMProvider, (dishText: string, walmartIngredients?: string[]) => Promise<ParsedRecipe | null>][] = [
     ["groq", tryGroq],
     ["gemini", tryGemini],
     ["openrouter", tryOpenRouter],
@@ -147,7 +193,11 @@ export async function extractFromText(dishText: string): Promise<FreeTextExtract
 
   for (const [provider, tryProvider] of providers) {
     try {
-      const recipe = await tryProvider(dishText);
+      const recipe = await withTimeout(
+        tryProvider(dishText, walmartIngredients),
+        PROVIDER_TIMEOUT_MS,
+        provider,
+      );
       if (recipe) return { recipe, provider };
     } catch (err) {
       console.error(`LLM provider ${provider} failed:`, err);

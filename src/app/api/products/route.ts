@@ -25,5 +25,22 @@ export async function GET() {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
-  return NextResponse.json({ products: data });
+
+  // Tags each product with whether it currently has stock on hand, so the
+  // catalog can show "already in inventory" without a second round-trip -
+  // a product counts as in-stock if any of its batches still has
+  // quantity_remaining > 0.
+  const { data: stockedBatches, error: batchesError } = await supabase
+    .from("inventory_batches")
+    .select("product_id")
+    .gt("quantity_remaining", 0);
+
+  if (batchesError) {
+    return NextResponse.json({ error: batchesError.message }, { status: 500 });
+  }
+
+  const inStockIds = new Set(stockedBatches.map((b) => b.product_id));
+  const products = data.map((p) => ({ ...p, inInventory: inStockIds.has(p.id) }));
+
+  return NextResponse.json({ products });
 }

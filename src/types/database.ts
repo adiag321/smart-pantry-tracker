@@ -5,22 +5,28 @@ export type Database = {
         Row: {
           id: string;
           name: string;
-          store: "Walmart" | "HEB";
+          store: "Walmart" | "HEB" | "Costco" | "Trader Joe's";
           aisle: string | null;
           price: number | null;
           barcode: string | null;
           last_updated: string;
           category: string | null;
+          canonical_ingredient: string | null;
+          min_quantity: number | null;
+          min_quantity_unit: string | null;
         };
         Insert: {
           id?: string;
           name: string;
-          store: "Walmart" | "HEB";
+          store: "Walmart" | "HEB" | "Costco" | "Trader Joe's";
           aisle?: string | null;
           price?: number | null;
           barcode?: string | null;
           last_updated?: string;
           category?: string | null;
+          canonical_ingredient?: string | null;
+          min_quantity?: number | null;
+          min_quantity_unit?: string | null;
         };
         Update: Partial<Database["public"]["Tables"]["products"]["Insert"]>;
         Relationships: [];
@@ -58,7 +64,6 @@ export type Database = {
           quantity_remaining: number;
           unit: string;
           purchase_date: string;
-          expiry_date: string | null;
         };
         Insert: {
           batch_id?: string;
@@ -66,7 +71,6 @@ export type Database = {
           quantity_remaining: number;
           unit: string;
           purchase_date?: string;
-          expiry_date?: string | null;
         };
         Update: Partial<
           Database["public"]["Tables"]["inventory_batches"]["Insert"]
@@ -96,6 +100,8 @@ export type Database = {
             | "openrouter"
             | "nvidia"
             | null;
+          is_favorite: boolean;
+          tags: string[];
         };
         Insert: {
           id?: string;
@@ -111,6 +117,8 @@ export type Database = {
             | "openrouter"
             | "nvidia"
             | null;
+          is_favorite?: boolean;
+          tags?: string[];
         };
         Update: Partial<Database["public"]["Tables"]["recipes"]["Insert"]>;
         Relationships: [];
@@ -162,11 +170,15 @@ export type Database = {
           id: string;
           meal_plan_id: string;
           recipe_id: string;
+          scale: number;
+          added_to_list_at: string | null;
         };
         Insert: {
           id?: string;
           meal_plan_id: string;
           recipe_id: string;
+          scale?: number;
+          added_to_list_at?: string | null;
         };
         Update: Partial<
           Database["public"]["Tables"]["meal_plan_recipes"]["Insert"]
@@ -188,11 +200,127 @@ export type Database = {
           },
         ];
       };
+      custom_categories: {
+        Row: {
+          name: string;
+          created_at: string;
+        };
+        Insert: {
+          name: string;
+          created_at?: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["custom_categories"]["Insert"]
+        >;
+        Relationships: [];
+      };
+      ingredient_aliases: {
+        Row: {
+          token: string;
+          display_name: string | null;
+          created_at: string;
+        };
+        Insert: {
+          token: string;
+          display_name?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["ingredient_aliases"]["Insert"]
+        >;
+        Relationships: [];
+      };
+      cook_log: {
+        Row: {
+          id: string;
+          recipe_id: string;
+          cooked_at: string;
+        };
+        Insert: {
+          id?: string;
+          recipe_id: string;
+          cooked_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["cook_log"]["Insert"]>;
+        Relationships: [
+          {
+            foreignKeyName: "cook_log_recipe_id_fkey";
+            columns: ["recipe_id"];
+            isOneToOne: false;
+            referencedRelation: "recipes";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      purchase_log: {
+        Row: {
+          id: string;
+          product_id: string;
+          quantity: number;
+          unit: string;
+          price: number | null;
+          total: number | null;
+          purchased_at: string;
+        };
+        Insert: {
+          id?: string;
+          product_id: string;
+          quantity: number;
+          unit: string;
+          price?: number | null;
+          total?: number | null;
+          purchased_at?: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["purchase_log"]["Insert"]
+        >;
+        Relationships: [
+          {
+            foreignKeyName: "purchase_log_product_id_fkey";
+            columns: ["product_id"];
+            isOneToOne: false;
+            referencedRelation: "products";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      receipt_item_aliases: {
+        Row: {
+          id: string;
+          raw_text: string;
+          store: "Walmart" | "HEB" | "Costco" | "Trader Joe's";
+          product_id: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          raw_text: string;
+          store: "Walmart" | "HEB" | "Costco" | "Trader Joe's";
+          product_id: string;
+          created_at?: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["receipt_item_aliases"]["Insert"]
+        >;
+        Relationships: [
+          {
+            foreignKeyName: "receipt_item_aliases_product_id_fkey";
+            columns: ["product_id"];
+            isOneToOne: false;
+            referencedRelation: "products";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: Record<string, never>;
     Functions: {
       deduct_inventory_fifo: {
         Args: { p_product_id: string; p_amount: number };
+        Returns: void;
+      };
+      deduct_inventory_batches: {
+        Args: { p_deductions: { batch_id: string; amount: number }[] };
         Returns: void;
       };
     };

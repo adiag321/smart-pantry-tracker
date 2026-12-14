@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { findMatchingProduct, moreSpecificName } from "@/lib/inventory/findMatchingProduct";
+import { loadIngredientAliases, canonicalIngredientName } from "@/lib/inventory/ingredientAliases";
 import { toTitleCase } from "@/lib/format/titleCase";
+import { isStoreName } from "@/lib/inventory/stores";
 
 // Logging a purchase (PRD section 3C/3F) - adds a new inventory_batches row.
 // This is the only write path into inventory_batches outside of
@@ -12,7 +14,7 @@ export async function POST(request: NextRequest) {
   const body = await request.json();
   const rawName = typeof body.name === "string" ? body.name.trim() : "";
   const name = rawName ? toTitleCase(rawName) : undefined;
-  const { productId, store, barcode, category, quantity, unit, purchaseDate, expiryDate } =
+  const { productId, store, barcode, category, quantity, unit, purchaseDate } =
     body;
 
   if (!quantity || quantity <= 0 || !unit) {
@@ -27,9 +29,9 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
-  if (store && store !== "Walmart" && store !== "HEB") {
+  if (store && !isStoreName(store)) {
     return NextResponse.json(
-      { error: "store must be 'Walmart' or 'HEB'" },
+      { error: "store must be a supported store" },
       { status: 400 },
     );
   }
@@ -45,6 +47,11 @@ export async function POST(request: NextRequest) {
       );
     }
     const existing = await findMatchingProduct(supabase, name, store);
+    const aliases = await loadIngredientAliases(supabase);
+    const canonical = canonicalIngredientName(
+      existing ? moreSpecificName(existing.name, name) : name,
+      aliases,
+    );
 
     // Omit `barcode` entirely unless given - upserting `barcode: null` would
     // silently clear an existing barcode on a product re-entered by hand.
@@ -54,6 +61,7 @@ export async function POST(request: NextRequest) {
           .update({
             name: moreSpecificName(existing.name, name),
             category: category ?? existing.category,
+            canonical_ingredient: canonical,
             last_updated: new Date().toISOString(),
             ...(barcode ? { barcode } : {}),
           })
@@ -67,6 +75,7 @@ export async function POST(request: NextRequest) {
               name,
               store,
               category: category ?? null,
+              canonical_ingredient: canonical,
               last_updated: new Date().toISOString(),
               ...(barcode ? { barcode } : {}),
             },
@@ -88,7 +97,6 @@ export async function POST(request: NextRequest) {
       quantity_remaining: quantity,
       unit,
       purchase_date: purchaseDate ?? new Date().toISOString(),
-      expiry_date: expiryDate ?? null,
     })
     .select()
     .single();
@@ -96,6 +104,24 @@ export async function POST(request: NextRequest) {
   if (batchError) {
     return NextResponse.json({ error: batchError.message }, { status: 500 });
   }
+
+  // Budget tracking (migration 0012's purchase_log) - every call here is a
+  // real purchase event per this route's own doc comment, so it's logged
+  // regardless of whether the product has a price on file yet (price/total
+  // just stay null in that case rather than blocking the log).
+  const { data: product } = await supabase
+    .from("products")
+    .select("price")
+    .eq("id", resolvedProductId)
+    .maybeSingle();
+  await supabase.from("purchase_log").insert({
+    product_id: resolvedProductId,
+    quantity,
+    unit,
+    price: product?.price ?? null,
+    total: product?.price != null ? product.price * quantity : null,
+    purchased_at: purchaseDate ?? new Date().toISOString(),
+  });
 
   return NextResponse.json({ batch });
 }

@@ -1,33 +1,39 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
-import { canonicalIngredientName } from "./ingredientAliases";
+import { loadIngredientAliases, canonicalIngredientName } from "./ingredientAliases";
+import { backfillCanonicalIngredients } from "./canonicalBackfill";
 
 type Product = Database["public"]["Tables"]["products"]["Row"];
 
 // Looks for an existing product in the same store that already represents
 // this item, whether under the exact same name or a near-duplicate one
 // (e.g. incoming "Milk" matching an existing "Great Value Whole Milk", via
-// canonicalIngredientName) - callers use this to update that row instead
-// of creating a second one for the same real product, keeping the catalog
-// free of duplicates going forward rather than only cleaning them up after
-// the fact.
+// the persisted canonical_ingredient column) - callers use this to update
+// that row instead of creating a second one for the same real product.
+// Compares against the persisted column (populated by backfillCanonicalIngredients
+// below and by the write paths that call this) rather than recomputing
+// canonicalIngredientName per candidate, so this always agrees with
+// matchProducts' canonical-equality branch.
 export async function findMatchingProduct(
   supabase: SupabaseClient<Database>,
   name: string,
-  store: "Walmart" | "HEB",
+  store: "Walmart" | "HEB" | "Costco" | "Trader Joe's",
 ): Promise<Product | null> {
+  await backfillCanonicalIngredients(supabase);
+
   const { data: candidates, error } = await supabase
     .from("products")
     .select("*")
     .eq("store", store);
   if (error) throw new Error(error.message);
 
+  const aliases = await loadIngredientAliases(supabase);
   const normalized = name.trim().toLowerCase();
-  const canonical = canonicalIngredientName(name);
+  const canonical = canonicalIngredientName(name, aliases);
 
   return (
     candidates.find(
-      (p) => p.name.trim().toLowerCase() === normalized || canonicalIngredientName(p.name) === canonical,
+      (p) => p.name.trim().toLowerCase() === normalized || p.canonical_ingredient === canonical,
     ) ?? null
   );
 }

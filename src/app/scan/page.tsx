@@ -4,15 +4,30 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { PRODUCT_CATEGORIES, suggestCategory } from "@/lib/inventory/productCategories";
 import { toTitleCase } from "@/lib/format/titleCase";
+import { Select } from "@/components/Select";
+import { STORES, type StoreName } from "@/lib/inventory/stores";
+import { ReceiptScanner } from "@/components/ReceiptScanner";
+
+// These stores aren't organized into pantry aisles the way Walmart/HEB are,
+// so there's nothing meaningful to put in the aisle field.
+const AISLELESS_STORES: readonly StoreName[] = ["Costco", "Trader Joe's"];
 
 type LookupResult = {
   upc: string;
   source: "products" | "openfoodfacts" | "none";
   name?: string;
-  product?: { name: string; store: "Walmart" | "HEB"; id: string; category?: string | null };
+  product?: {
+    name: string;
+    store: StoreName;
+    id: string;
+    category?: string | null;
+    aisle?: string | null;
+    price?: number | null;
+  };
 };
 
 export default function ProductsPage() {
+  const [mode, setMode] = useState<"barcode" | "receipt">("barcode");
   const videoRef = useRef<HTMLVideoElement>(null);
   const [scanning, setScanning] = useState(false);
   const [upc, setUpc] = useState("");
@@ -23,13 +38,26 @@ export default function ProductsPage() {
   const [saving, setSaving] = useState(false);
 
   const [name, setName] = useState("");
-  const [store, setStore] = useState<"Walmart" | "HEB">("Walmart");
+  const [store, setStore] = useState<"Walmart" | "HEB" | "Costco" | "Trader Joe's">("Walmart");
   const [category, setCategory] = useState("");
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
   const [aisle, setAisle] = useState("");
   const [price, setPrice] = useState("");
-  const [quantity, setQuantity] = useState("");
-  const [unit, setUnit] = useState("");
-  const [expiryDate, setExpiryDate] = useState("");
+  const [addToInventory, setAddToInventory] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/categories")
+      .then((res) => res.json())
+      .then((data) => setCustomCategories(data.categories ?? []))
+      .catch(() => {
+        // fall back to the predefined category list only
+      });
+  }, []);
+
+  const categoryOptions = [
+    ...PRODUCT_CATEGORIES,
+    ...customCategories.filter((c) => !(PRODUCT_CATEGORIES as readonly string[]).includes(c)),
+  ];
 
   useEffect(() => {
     if (!scanning || !videoRef.current) return;
@@ -106,6 +134,11 @@ export default function ProductsPage() {
         setStore(data.product.store);
         if (data.product.category) setCategory(data.product.category);
         else setCategory(suggestCategory(formatted));
+        // Pre-fill the existing aisle/price so re-saving (e.g. to log a
+        // restock) doesn't blank them out - the save always overwrites
+        // these fields with whatever the form currently holds.
+        setAisle(AISLELESS_STORES.includes(data.product.store) ? "" : (data.product.aisle ?? ""));
+        setPrice(data.product.price != null ? String(data.product.price) : "");
       } else if (res.ok && data.source === "openfoodfacts") {
         const formatted = toTitleCase(data.name);
         setName(formatted);
@@ -139,9 +172,8 @@ export default function ProductsPage() {
           price: price ? parseFloat(price) : null,
           category: category || null,
           barcode: upc || undefined,
-          quantity: quantity ? parseFloat(quantity) : undefined,
-          unit: unit || undefined,
-          expiryDate: expiryDate || null,
+          quantity: addToInventory ? 1 : undefined,
+          unit: addToInventory ? "ea" : undefined,
         }),
       });
 
@@ -151,14 +183,17 @@ export default function ProductsPage() {
         return;
       }
 
+      if (addToInventory) {
+        window.dispatchEvent(new CustomEvent("inventory-updated"));
+        localStorage.setItem("inventory-updated", String(Date.now()));
+      }
+
       setSaved(true);
       setName("");
       setCategory("");
       setAisle("");
       setPrice("");
-      setQuantity("");
-      setUnit("");
-      setExpiryDate("");
+      setAddToInventory(false);
       setUpc("");
       setLookup(null);
     } catch {
@@ -169,7 +204,7 @@ export default function ProductsPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-5xl px-4 pt-5 pb-24 sm:px-6 sm:pt-8 md:pb-12">
+    <main className="mx-auto w-full max-w-6xl px-4 pt-5 pb-24 sm:px-6 sm:pt-8 md:pb-12">
       {/* Header */}
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -182,10 +217,34 @@ export default function ProductsPage() {
           href="/catalog"
           className="inline-flex self-start text-sm font-semibold text-accent hover:underline sm:self-auto"
         >
-          View Products Catalog →
+          View All Products →
         </Link>
       </div>
 
+      <div className="mb-5 flex gap-2 rounded-xl border border-border bg-surface-subtle/50 p-1">
+        <button
+          type="button"
+          onClick={() => setMode("barcode")}
+          className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+            mode === "barcode" ? "bg-card text-foreground shadow-xs" : "text-muted hover:text-foreground"
+          }`}
+        >
+          Barcode Scanner
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode("receipt")}
+          className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+            mode === "receipt" ? "bg-card text-foreground shadow-xs" : "text-muted hover:text-foreground"
+          }`}
+        >
+          Scan Receipt
+        </button>
+      </div>
+
+      {mode === "receipt" && <ReceiptScanner customCategories={customCategories} />}
+
+      {mode === "barcode" && (
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Camera Scanner & UPC Lookup */}
         <section className="space-y-4 lg:col-span-5">
@@ -284,35 +343,40 @@ export default function ProductsPage() {
                 <label htmlFor="product-category" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted">
                   Category
                 </label>
-                <select
+                <Select
                   id="product-category"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
-                  className="w-full rounded-xl border border-border bg-surface-subtle/60 px-3.5 py-2.5 text-sm text-foreground focus:border-accent focus:bg-card focus:outline-none focus:ring-2 focus:ring-accent/20"
                 >
                   <option value="">Uncategorized</option>
-                  {PRODUCT_CATEGORIES.map((c) => (
+                  {categoryOptions.map((c) => (
                     <option key={c} value={c}>
                       {c}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               <div>
                 <label htmlFor="product-store" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted">
                   Store
                 </label>
-                <select
+                <Select
                   id="product-store"
                   value={store}
-                  onChange={(e) => setStore(e.target.value as "Walmart" | "HEB")}
+                  onChange={(e) => {
+                    const next = e.target.value as StoreName;
+                    setStore(next);
+                    if (AISLELESS_STORES.includes(next)) setAisle("");
+                  }}
                   disabled={lookup?.source === "products"}
-                  className="w-full rounded-xl border border-border bg-surface-subtle/60 px-3.5 py-2.5 text-sm text-foreground focus:border-accent focus:bg-card focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50"
                 >
-                  <option value="Walmart">Walmart</option>
-                  <option value="HEB">HEB</option>
-                </select>
+                  {STORES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </Select>
               </div>
             </div>
 
@@ -323,10 +387,11 @@ export default function ProductsPage() {
                 </label>
                 <input
                   id="product-aisle"
-                  value={aisle}
+                  value={AISLELESS_STORES.includes(store) ? "" : aisle}
                   onChange={(e) => setAisle(e.target.value)}
-                  placeholder="e.g. Dairy - A12"
-                  className="w-full rounded-xl border border-border bg-surface-subtle/60 px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted/70 focus:border-accent focus:bg-card focus:outline-none focus:ring-2 focus:ring-accent/20"
+                  disabled={AISLELESS_STORES.includes(store)}
+                  placeholder={AISLELESS_STORES.includes(store) ? "Not applicable" : "e.g. Dairy - A12"}
+                  className="w-full rounded-xl border border-border bg-surface-subtle/60 px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted/70 focus:border-accent focus:bg-card focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
                 />
               </div>
               <div>
@@ -348,52 +413,24 @@ export default function ProductsPage() {
           </div>
 
           {/* Stocking Section */}
-          <div className="mt-1 rounded-xl border border-border bg-surface-subtle/50 p-4">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted">
-              Log Purchase to Inventory (Optional)
-            </p>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div>
-                <label htmlFor="stock-qty" className="mb-1 block text-[11px] font-medium text-muted">
-                  Quantity
-                </label>
-                <input
-                  id="stock-qty"
-                  value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
-                  type="number"
-                  step="any"
-                  min="0"
-                  placeholder="1"
-                  className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground"
-                />
-              </div>
-              <div>
-                <label htmlFor="stock-unit" className="mb-1 block text-[11px] font-medium text-muted">
-                  Unit
-                </label>
-                <input
-                  id="stock-unit"
-                  value={unit}
-                  onChange={(e) => setUnit(e.target.value)}
-                  placeholder="ea, g, cup"
-                  className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground"
-                />
-              </div>
-              <div>
-                <label htmlFor="stock-expiry" className="mb-1 block text-[11px] font-medium text-muted">
-                  Expiry Date
-                </label>
-                <input
-                  id="stock-expiry"
-                  value={expiryDate}
-                  onChange={(e) => setExpiryDate(e.target.value)}
-                  type="date"
-                  className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground"
-                />
-              </div>
-            </div>
-          </div>
+          <label
+            htmlFor="add-to-inventory"
+            className="mt-1 flex cursor-pointer items-center gap-3 rounded-xl border border-border bg-surface-subtle/50 p-4"
+          >
+            <input
+              id="add-to-inventory"
+              type="checkbox"
+              checked={addToInventory}
+              onChange={(e) => setAddToInventory(e.target.checked)}
+              className="h-4 w-4 rounded border-border text-accent focus:ring-2 focus:ring-accent/20"
+            />
+            <span className="text-sm font-medium text-foreground">
+              Add this product to inventory
+              <span className="ml-1.5 font-normal text-muted">
+                (logs 1 ea in stock — adjust the quantity later from Pantry)
+              </span>
+            </span>
+          </label>
 
           {error && (
             <div className="rounded-xl bg-danger-soft px-4 py-2.5 text-sm font-medium text-danger">
@@ -415,6 +452,7 @@ export default function ProductsPage() {
           </button>
         </form>
       </div>
+      )}
     </main>
   );
 }
